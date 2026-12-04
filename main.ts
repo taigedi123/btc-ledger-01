@@ -3,7 +3,9 @@
 // Strategy (see STRATEGY.md): ETH only. Buy 100% of total holdings the first
 // time ETH's close falls at least 1.5% below its running peak close; then hold
 // with a trailing stop 2.5% below the highest close seen since entry, selling
-// 100% if it triggers. One buy at most, one sell at most, no re-entry.
+// 100% if the close stays below that level for two consecutive candles, so a
+// single noisy close never exits the position. One buy at most, one sell at
+// most, no re-entry.
 //
 // Why this shape: the score is final BTC x (1 - worst drawdown), so a win needs
 // to be long through a rally while keeping the drawdown shallow. ETH is the
@@ -68,6 +70,7 @@ let peak: bigint | null = null; // Highest ETH close seen so far.
 let entryPeak: bigint | null = null; // Highest ETH close seen since entry.
 let bought = false; // A buy has been decided (and filled) at most once.
 let held = false; // The bot currently holds ETH.
+let stopHits = 0; // Consecutive closes at or below the trailing-stop level.
 let pending: { side: 'buy' | 'sell'; t: number } | null = null;
 
 /**
@@ -109,8 +112,12 @@ function decide(line: string): string {
       // Buy rejected: nothing was bought, the signal may fire again.
       bought = false;
       held = false;
+    } else {
+      // Sell rejected: the position is still held, so the stop below
+      // re-fires from a clean count instead of stranding the position.
+      held = true;
+      stopHits = 0;
     }
-    // A rejected sell leaves the position held; the stop below re-fires.
     pending = null;
   }
 
@@ -123,9 +130,18 @@ function decide(line: string): string {
   if (held) {
     if (entryPeak === null || cl > entryPeak) entryPeak = cl;
     if (cl * STOP_DEN <= entryPeak * STOP_NUM) {
-      held = false; // The sell is decided; `pending` confirms the fill.
-      pending = { side: 'sell', t: tt };
-      return `{"action":"sell","pct":${SELL_PCT}}\n`;
+      // Second consecutive close below the stop level: sell. A single
+      // close below it only arms the stop, so one noisy candle never
+      // exits the position; a recovery resets the count.
+      stopHits++;
+      if (stopHits >= 2) {
+        held = false; // The sell is decided; `pending` confirms the fill.
+        stopHits = 0;
+        pending = { side: 'sell', t: tt };
+        return `{"action":"sell","pct":${SELL_PCT}}\n`;
+      }
+    } else {
+      stopHits = 0;
     }
     return HOLD;
   }

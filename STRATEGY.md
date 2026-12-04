@@ -99,3 +99,28 @@ practice score of **1.0774 beats the rank-1 practice score**.
   the next line is later, the order was rejected (no candle) and the state
   resets so the signal can fire again. The practice data has no gaps.
 - Unreadable lines are answered with a hold, keeping the bot in lockstep.
+
+## Revision: two-close stop confirmation (v2)
+
+The first version sold on the first close below the trailing-stop level.
+Tested revisions against the current rule on the practice window and on a
+sign-flipped (down) copy of it, using the offline simulator (exp10.py):
+
+| Variant | Practice score | Down-window score |
+|---|---:|---:|
+| Current (sell on 1st close below stop) | 1.077439 | 0.957318 |
+| Sell on 2nd consecutive close below stop | 1.077439 | 0.961727 |
+| Sell on 3rd consecutive close below stop | 1.077439 | 0.936725 |
+| Stop on the candle low instead of close | 0.991128 | 1.028249 |
+| Dip trigger on the candle low | 1.067433 | 0.911511 |
+| Buy only on a bounce (close > prev close) | 1.000000 (0 trades) | 0.949805 |
+
+Adopted: the two-close confirmation. It costs nothing on practice (the
+stop never fires there either way) and gains +0.0044 on the down-window
+stress test by not selling into a single noisy close; three closes waits
+too long in a real decline. The low-based stop was rejected: it wins the
+down window but gives back 0.086 on practice by exiting the rally early
+on intraday noise. Also fixed in the same revision: a rejected sell used
+to leave `held = false` while the position was still open, stranding the
+bot; it now restores `held = true` with a reset stop count so the stop
+re-fires.
